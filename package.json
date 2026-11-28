@@ -1,0 +1,16 @@
+{
+  "name": "subtext-scan",
+  "version": "0.1.0",
+  "description": "Show what a machine reads that a person cannot see: invisible Unicode, hidden HTML/PDF/Word text, direction overrides, deceptive links.",
+  "type": "module",
+  "bin": { "subtext": "src/cli.js" },
+  "main": "src/scan.js",
+  "exports": { ".": "./src/scan.js" },
+  "files": ["src", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test test/" },
+  "keywords": ["prompt-injection", "unicode", "hidden-text", "security", "agents", "llm", "homoglyph", "ascii-smuggling", "pdf", "html"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Nyegaard/subtext.git" },
+  "homepage": "https://github.com/Nyegaard/subtext"
+}

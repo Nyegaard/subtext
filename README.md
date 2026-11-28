@@ -66,7 +66,7 @@ subtext inbox/*.eml --json
 | --- | --- |
 | **Invisible Unicode** | Tag characters (decoded back to the message they spell), variation-selector byte payloads (decoded), zero-width characters — including binary messages encoded in them and words split to dodge filters — while leaving emoji sequences, flags, and scripts that genuinely need joiners alone |
 | **Reordered text** | Bidirectional overrides in left-to-right text ("Trojan Source") |
-| **Look-alikes** | Words that mix Latin with Cyrillic/Greek twins (`pаypаl`), styled mathematical and full-width letters |
+| **Look-alikes** | Words that mix Latin with Cyrillic or Greek twins (`paypal` written with a Cyrillic "a"), styled mathematical and full-width letters |
 | **Terminal tricks** | Concealed-text mode, clipboard-writing escape sequences, cursor moves and erases that make a terminal show something other than the file |
 | **HTML** | Text hidden by inline styles or `<style>` rules: `font-size:0`, text the same colour as its background, transparent text, off-screen positioning, clipping — separated from ordinary undisplayed UI (`display:none` menus, dialogs), comments, `<template>`/`<noscript>`, and instruction-like text in attributes |
 | **PDF** | Invisible render mode, white text on a white background (with geometry: white text on a dark banner is fine), microscopic text — decoded through the font's Unicode map. Scanned pages with an OCR layer are recognised and not flagged |

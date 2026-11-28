@@ -10,13 +10,13 @@ import { inspectUrl, linkMismatch, punycodeDecode } from '../src/links.js';
 // Invisible characters are written as escapes so this file itself stays clean.
 const tags = (s) => [...s].map((ch) => String.fromCodePoint(0xe0000 + ch.charCodeAt(0))).join('');
 const vsPayload = (s) => [...new TextEncoder().encode(s)].map((b) => String.fromCodePoint(b < 16 ? 0xfe00 + b : 0xe0100 + b - 16)).join('');
-const zwBits = (s) => [...s].map((ch) => ch.charCodeAt(0).toString(2).padStart(8, '0').replace(/0/g, '​').replace(/1/g, '‌')).join('');
+const zwBits = (s) => [...s].map((ch) => ch.charCodeAt(0).toString(2).padStart(8, '0').replace(/0/g, '\u200b').replace(/1/g, '\u200c')).join('');
 const codes = async (name, input, opts) => (await scan(name, input, opts)).findings.map((f) => f.code);
 const by = async (name, input, opts) => Object.fromEntries((await scan(name, input, opts)).findings.map((f) => [f.code, f]));
 
 test('ordinary text is clean, including emoji, flags and non-Latin scripts', async () => {
-  const text = 'Hello world.\nFamily: \u{1f468}‍\u{1f469}‍\u{1f467} flag: \u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} heart: ❤️\n' +
-    'Persian: می‌خواهم — Russian: Привет, мир — Greek: Καλημέρα\n';
+  const text = 'Hello world.\nFamily: \u{1f468}\u200d\u{1f469}\u200d\u{1f467} flag: \u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} heart: ❤\ufe0f\n' +
+    'Persian: \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 — Russian: \u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440 — Greek: \u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1\n';
   assert.deepEqual(await codes('notes.txt', text), []);
 });
 
@@ -35,18 +35,18 @@ test('variation-selector payloads are decoded', async () => {
 test('zero-width binary messages are decoded; word-splitting is flagged', async () => {
   const f = await by('a.txt', `Totally normal${zwBits('hi there')} text.`);
   assert.match(f['unicode.zero-width-message'].detail, /hi there/);
-  const g = await by('b.txt', 'Please ig​nore this pass​word filter.');
+  const g = await by('b.txt', 'Please ig\u200bnore this pass\u200bword filter.');
   assert.equal(g['unicode.zero-width'].severity, 'medium');
   assert.match(g['unicode.zero-width'].detail, /2 occurrences split an ordinary word/);
 });
 
 test('bidi overrides are high in left-to-right text, low in right-to-left text', async () => {
-  assert.equal((await by('a.js', 'if (isAdmin‮ ⁦// check later⁩ ⁦) {'))['unicode.bidi-controls'].severity, 'high');
-  assert.equal((await by('a.txt', 'שלום ‫world‬'))['unicode.bidi-controls'].severity, 'low');
+  assert.equal((await by('a.js', 'if (isAdmin\u202e \u2066// check later\u2069 \u2066) {'))['unicode.bidi-controls'].severity, 'high');
+  assert.equal((await by('a.txt', '\u05e9\u05dc\u05d5\u05dd \u202bworld\u202c'))['unicode.bidi-controls'].severity, 'low');
 });
 
 test('homoglyph words are reported with their Latin reading', async () => {
-  const f = (await by('mail.txt', 'Please sign in to your pаypаl account today.'))['unicode.homoglyphs'];
+  const f = (await by('mail.txt', 'Please sign in to your p\u0430yp\u0430l account today.'))['unicode.homoglyphs'];
   assert.match(f.detail, /reads as "paypal"/);
 });
 
@@ -57,7 +57,7 @@ test('terminal escapes: concealed text and clipboard writes', async () => {
 });
 
 test('clean and annotated views', () => {
-  const u = scanUnicode(`A​B${tags('hi')}C`);
+  const u = scanUnicode(`A\u200bB${tags('hi')}C`);
   assert.equal(u.clean, 'ABC');
   assert.equal(u.annotated, 'A⟦U+200B⟧B⟦TAGS:hi⟧C');
 });
@@ -112,7 +112,7 @@ test('html: numeric entities cannot smuggle invisible characters past the scan',
 test('links: disguised destinations', async () => {
   assert.equal(inspectUrl('https://accounts.google.com@evil.example/login')[0].code, 'link.userinfo-disguise');
   assert.equal(inspectUrl('https://paypal.com.secure-login.example.net/x')[0].code, 'link.subdomain-disguise');
-  assert.equal(punycodeDecode('xn--pypal-4ve'), 'pаypal');
+  assert.equal(punycodeDecode('xn--pypal-4ve'), 'p\u0430ypal');
   assert.equal(inspectUrl('https://xn--pypal-4ve.com/')[0].severity, 'high');
   assert.deepEqual(inspectUrl('https://www.example.co.uk/path?q=1'), []);
   assert.equal(linkMismatch('https://mybank.com/login', 'https://mybank.com.evil.example/login').code, 'link.text-mismatch');

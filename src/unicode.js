@@ -26,7 +26,7 @@ const isCJK = (c) => (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff
 const PICTO = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|[\u{1f1e6}-\u{1f1ff}]/u;
 const isEmojiish = (c) => c !== undefined && (c === 0xfe0f || c === 0x20e3 || PICTO.test(String.fromCodePoint(c)));
 const isAsciiLetter = (c) => c !== undefined && ((c >= 65 && c <= 90) || (c >= 97 && c <= 122));
-const RTL = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/;
+const RTL = /[\u0590-ࣿיִ-﷿ﹰ-ﻼ]/;
 
 // Letters from other scripts that are near-identical to Latin letters in most fonts.
 // Stored as escapes on purpose: this file must not contain the characters it hunts for.
@@ -132,7 +132,7 @@ export function scanUnicode(text) {
         if (run.length >= 3) {
           const bytes = Uint8Array.from(run.map((v) => (v <= 0xfe0f ? v - 0xfe00 : v - 0xe0100 + 16)));
           const msg = utf8(bytes);
-          const readable = /^[\x09\x0a\x0d\x20-\x7e -￿]+$/.test(msg) && !msg.includes('�');
+          const readable = /^[\x09\x0a\x0d\x20-\x7e\u00a0-\uffff]+$/.test(msg) && !msg.includes('\ufffd');
           const why = readable ? addressedToAI(msg) : [];
           findings.push(F('high', 'unicode.variation-selector-payload', 'Data smuggled in a run of variation selectors',
             `${run.length} invisible variation selectors follow a single visible character on line ${line}. Each one encodes a byte` +

@@ -8,7 +8,7 @@
   "exports": { ".": "./src/scan.js" },
   "files": ["src", "README.md", "LICENSE"],
   "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test test/" },
+  "scripts": { "test": "node --test test/scan.test.js" },
   "keywords": ["prompt-injection", "unicode", "hidden-text", "security", "agents", "llm", "homoglyph", "ascii-smuggling", "pdf", "html"],
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/Nyegaard/subtext.git" },

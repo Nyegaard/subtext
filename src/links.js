@@ -85,7 +85,7 @@ export function inspectUrl(href) {
 const COMMON_TLD = /\.(?:com|org|net|edu|gov|mil|int|io|co|ai|app|dev|info|biz|me|tv|uk|de|fr|es|it|nl|se|no|dk|fi|pl|ch|at|be|ie|pt|cz|ru|ua|jp|cn|kr|in|au|nz|ca|us|mx|br|ar|za|eu|bank|shop|online|site|xyz)$/;
 /** Link text that names one site while the link goes to another. */
 export function linkMismatch(text, href) {
-  const t = text.trim().replace(/[​-‍⁠﻿]/g, '');
+  const t = text.trim().replace(/[\u200b-\u200d\u2060\ufeff]/g, '');
   const shown = t.match(/^(https?:\/\/|www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/:?#]\S*)?$/i);
   if (!shown) return null;
   // Without a scheme, only treat it as an address if it is written like one ("example.com", not "cs.CR" or "Node.js").

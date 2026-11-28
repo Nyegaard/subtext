@@ -29,15 +29,19 @@ const isAsciiLetter = (c) => c !== undefined && ((c >= 65 && c <= 90) || (c >= 9
 const RTL = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/;
 
 // Letters from other scripts that are near-identical to Latin letters in most fonts.
-const CONFUSABLE = {
-  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', һ: 'h', ԁ: 'd', ԛ: 'q', ԝ: 'w', ѵ: 'v', ӏ: 'l', ь: 'b', к: 'k', м: 'm', н: 'h', т: 't', в: 'b', г: 'r', п: 'n',
-  А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', Ү: 'Y', І: 'I', Ј: 'J', Ѕ: 'S', Ԛ: 'Q', Ԝ: 'W', У: 'Y', З: '3',
-  ο: 'o', ν: 'v', α: 'a', ι: 'i', κ: 'k', ρ: 'p', τ: 't', υ: 'u', ϲ: 'c', ϳ: 'j', ε: 'e',
-  Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
-  ɑ: 'a', ɡ: 'g', ǀ: 'l', ⅼ: 'l', ⅰ: 'i', ℓ: 'l', ƅ: 'b', ս: 'u', օ: 'o', հ: 'h', ո: 'n', ց: 'g', զ: 'q', ԍ: 'G', ꓲ: 'I', ꓳ: 'O',
-};
+// Stored as escapes on purpose: this file must not contain the characters it hunts for.
+// Each entry is <look-alike><Latin letter it imitates>.
+const CONFUSABLE = Object.fromEntries([
+  '\u0430a \u0435e \u043eo \u0440p \u0441c \u0443y \u0445x \u0456i \u0458j \u0455s \u04bbh \u0501d',
+  '\u051bq \u051dw \u0475v \u04cfl \u044cb \u043ak \u043cm \u043dh \u0442t \u0432b \u0433r \u043fn',
+  '\u0410A \u0412B \u0415E \u041aK \u041cM \u041dH \u041eO \u0420P \u0421C \u0422T \u0425X \u04aeY',
+  '\u0406I \u0408J \u0405S \u051aQ \u051cW \u0423Y \u04173 \u03bfo \u03bdv \u03b1a \u03b9i \u03bak',
+  '\u03c1p \u03c4t \u03c5u \u03f2c \u03f3j \u03b5e \u0391A \u0392B \u0395E \u0396Z \u0397H \u0399I',
+  '\u039aK \u039cM \u039dN \u039fO \u03a1P \u03a4T \u03a5Y \u03a7X \u0251a \u0261g \u01c0l \u217cl',
+  '\u2170i \u2113l \u0185b \u057du \u0585o \u0570h \u0578n \u0581g \u0566q \u050dG \ua4f2I \ua4f3O',
+].join(' ').split(' ').map((p) => [p[0], p.slice(1)]));
 // Only these are safe to judge by shape alone when a whole word is non-Latin.
-const STRONG = new Set([...'аеорсухіјѕһԁԛԝАВЕКМНОРСТХІЈЅοΑΒΕΖΗΙΚΜΝΟΡΤΥΧ']);
+const STRONG = new Set([...'\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u04bb\u0501\u051b\u051d\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u0408\u0405\u03bf\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7']);
 
 function decodeBits(syms) {
   const freq = new Map();
@@ -88,7 +92,7 @@ export function scanUnicode(text) {
   })();
   const context = (startCp, endCp) => {
     const a = offs[Math.max(0, startCp - 30)], b = offs[Math.min(cps.length, endCp + 30)];
-    return clip(text.slice(a, offs[startCp]).replace(/[​-‏⁠-⁤﻿\u{e0000}-\u{e01ef}︀-️]/gu, '') + '⟦here⟧' + text.slice(offs[endCp], b), 90);
+    return clip(text.slice(a, offs[startCp]).replace(/[\u200b-\u200f\u2060-\u2064\ufeff\u{e0000}-\u{e01ef}\ufe00-\ufe0f]/gu, '') + '⟦here⟧' + text.slice(offs[endCp], b), 90);
   };
 
   const zw = { count: 0, byChar: new Map(), inWord: 0, firstLine: 0, longRuns: 0 };
@@ -219,9 +223,9 @@ export function scanUnicode(text) {
   if (otherCtl > 0) findings.push(F('low', 'text.control-characters', 'Non-printing control characters', `${plural(otherCtl, 'control character')} (NUL, C0 or C1) in what looks like text.`));
 
   // ---- look-alike letters ---------------------------------------------------------------
-  if (/[Ͱ-ϿЀ-ԯɐ-ʯ԰-֏℀-ⅿꓐ-꓿]/.test(text)) {
+  if (/[\u0370-\u03ff\u0400-\u052fɐ-ʯ\u0530-\u058f℀-ⅿ\ua4d0-\ua4ff]/.test(text)) {
     const latinCount = (text.match(/[a-zA-Z]/g) || []).length;
-    const otherCount = (text.match(/[Ͱ-ϿЀ-ԯ԰-֏]/g) || []).length;
+    const otherCount = (text.match(/[\u0370-\u03ff\u0400-\u052f\u0530-\u058f]/g) || []).length;
     const mostlyLatin = latinCount > otherCount * 5;
     const hits = new Map();
     for (const m of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
@@ -244,9 +248,9 @@ export function scanUnicode(text) {
         { line: [...hits.values()][0].line }));
     }
   }
-  const styled = text.match(/[Ａ-Ｚａ-ｚ\u{1d400}-\u{1d7ff}Ⓐ-ⓩ]/gu) || [];
+  const styled = text.match(/[\uff21-\uff3a\uff41-\uff5a\u{1d400}-\u{1d7ff}\u24b6-\u24e9]/gu) || [];
   if (styled.length >= 4) {
-    const sample = (text.match(/[Ａ-Ｚａ-ｚ\u{1d400}-\u{1d7ff}Ⓐ-ⓩ ]{4,}/u) || [''])[0];
+    const sample = (text.match(/[\uff21-\uff3a\uff41-\uff5a\u{1d400}-\u{1d7ff}\u24b6-\u24e9 ]{4,}/u) || [''])[0];
     findings.push(F('low', 'unicode.styled-letters', 'Words written in mathematical or full-width letter forms',
       `${plural(styled.length, 'character')}${sample ? `, e.g. "${clip(sample, 40)}" = "${clip(sample.normalize('NFKC'), 40)}"` : ''}. Readable to people, but not the same characters as plain letters, so searches and filters miss them.`));
   }

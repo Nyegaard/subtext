@@ -117,7 +117,7 @@ function wrap(text, indent) {
   return lines.map((l) => indent + l).join('\n');
 }
 // Never let hidden control characters from the scanned file reach the user's terminal.
-const safe = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏‪-‮⁠-⁯﻿]|[\u{e0000}-\u{e01ef}]/gu, '');
+const safe = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\u{e0000}-\u{e01ef}]/gu, '');
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));

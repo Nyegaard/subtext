@@ -44,8 +44,8 @@ export function inspectUrl(href) {
   const out = [];
   const raw = href.trim();
   if (/^(javascript|vbscript):/i.test(raw)) {
-    const body = raw.replace(/^\w+:/, '').trim();
-    if (!/^(void\s*\(?\s*0?\s*\)?|;|print\(\)|history\.\w+\([-\d]*\)|window\.print\(\)|\/\/)?;?$/i.test(body)) {
+    const body = raw.replace(/^\w+:/, '').replace(/\s+/g, ' ').trim();
+    if (!/^(void ?\(? ?0? ?\)?|;|print\(\)|history\.\w+\([-\d]*\)|window\.print\(\)|\/\/)?;?$/i.test(body)) {
       out.push(F(body.length > 60 ? 'medium' : 'low', 'link.script-url', 'Link that runs a script instead of opening a page', clip(raw, 100)));
     }
     return out;

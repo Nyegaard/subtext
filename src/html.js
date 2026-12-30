@@ -1,6 +1,6 @@
 // HTML: separate what a browser would show a person from what is merely present in the markup.
 // A small forgiving tokenizer plus inline-style / <style>-rule evaluation. No DOM, no dependencies.
-import { decodeEntities } from './util.js';
+import { decodeEntities, cutPairs, endsInSpace } from './util.js';
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const RAW = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'noembed', 'noframes', 'plaintext']);
@@ -63,8 +63,14 @@ export function parseDecls(style) {
 
 function parseStyles(html) {
   const rules = [];
-  for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
-    const css = m[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  const open = /<style\b/gi, close = /<\/style\s*>/gi;
+  while (open.exec(html)) {
+    const from = html.indexOf('>', open.lastIndex);
+    close.lastIndex = from;
+    const m = from < 0 ? null : close.exec(html);
+    if (!m) break;
+    open.lastIndex = close.lastIndex;
+    const css = cutPairs(html.slice(from + 1, m.index), '/*', '*/');
     for (const r of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const decls = parseDecls(r[2]);
       if (!Object.keys(decls).length) continue;
@@ -78,7 +84,33 @@ function parseStyles(html) {
       }
     }
   }
-  return rules;
+  // By what an element must have, so that each one is only held against rules that may fit it.
+  const by = new Map();
+  rules.forEach((r, order) => {
+    const k = r.id ? '#' + r.id : r.classes.length ? '.' + r.classes[0] : r.tag;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push({ ...r, order });
+  });
+  return by;
+}
+const rulesFor = (by, tag, attrs, classes) => (by.size ? ['#' + attrs.id, tag, ...[...classes].map((c) => '.' + c)].flatMap((k) => by.get(k) || []).sort((a, b) => a.order - b.order) : []);
+const hasStylesheet = (html) => {
+  const re = /<link\b/gi;
+  while (re.exec(html)) {
+    const e = html.indexOf('>', re.lastIndex);
+    if (/stylesheet/i.test(parseAttrs(html.slice(re.lastIndex, e < 0 ? html.length : e)).rel || '')) return true;
+    if (e < 0) break;
+    re.lastIndex = e;
+  }
+  return false;
+};
+/** The first of several values, without breaking up rgb(1, 2, 3). */
+function firstValue(v) {
+  let depth = 0;
+  for (let i = 0; i < v.length; i++) {
+    if (v[i] === '(') depth++; else if (v[i] === ')') depth--; else if (depth <= 0 && /\s/.test(v[i])) return v.slice(0, i);
+  }
+  return v;
 }
 
 function parseAttrs(src) {
@@ -95,10 +127,11 @@ function evaluate(tag, attrs, parent, rules, ctx) {
   const d = {};
   const classes = (attrs.class || '').split(/\s+/).filter(Boolean);
   let via = '';
-  for (const r of rules) {
+  const has = new Set(classes);
+  for (const r of rulesFor(rules, tag, attrs, has)) {
     if (r.tag && r.tag !== tag) continue;
     if (r.id && r.id !== attrs.id) continue;
-    if (!r.classes.every((c) => classes.includes(c))) continue;
+    if (!r.classes.every((c) => has.has(c))) continue;
     Object.assign(d, r.decls);
     via = r.text;
   }
@@ -114,7 +147,7 @@ function evaluate(tag, attrs, parent, rules, ctx) {
   if (attrs.bgcolor) { const c = parseColor(attrs.bgcolor); if (c && c.a > 0) { st.bg = c.rgb; st.bgKnown = true; } }
   const bgDecl = d['background-color'] || d.background;
   if (bgDecl) {
-    const c = parseColor(bgDecl.split(/\s+(?![^(]*\))/)[0]) || parseColor(bgDecl);
+    const c = parseColor(firstValue(bgDecl)) || parseColor(bgDecl);
     if (c && c.a > 0.5) { st.bg = c.rgb; st.bgKnown = true; }
     else if (/url\(|gradient/.test(bgDecl)) { st.bgKnown = false; st.bgImage = true; }
   }
@@ -177,22 +210,20 @@ function evaluate(tag, attrs, parent, rules, ctx) {
  */
 export function analyzeHtml(html) {
   const rules = parseStyles(html);
-  const ctx = { externalCss: /<link\b[^>]*rel\s*=\s*["']?[^"'>]*stylesheet/i.test(html), inSvg: false };
+  const ctx = { externalCss: hasStylesheet(html), inSvg: false };
   const root = { tag: '#root', color: [0, 0, 0], bg: [255, 255, 255], bgKnown: false, hidden: null, colorHide: null };
   const stack = [root];
+  const opened = new Map(); // how many of each tag are open, so that a stray end tag costs nothing
+  const push = (st) => { stack.push(st); opened.set(st.tag, (opened.get(st.tag) || 0) + 1); };
+  const drop = (n) => { while (stack.length > n) { const { tag } = stack.pop(); opened.set(tag, opened.get(tag) - 1); } };
   const out = { visible: '', hidden: [], comments: [], attributes: [], links: [], title: '' };
   let link = null;
 
   const pushText = (raw) => {
     const t = decodeEntities(raw);
-    if (!t.trim()) { if (out.visible && !/\s$/.test(out.visible)) out.visible += ' '; return; }
+    if (!t.trim()) { if (out.visible && !endsInSpace(out.visible)) out.visible += ' '; return; }
     const top = stack[stack.length - 1];
-    let h = null;
-    for (let i = stack.length - 1; i > 0 && !h; i--) {
-      if (stack[i].hidden) h = stack[i].hidden;
-      if (stack[i].unhide && h && h.reason.startsWith('visibility')) h = null;
-    }
-    h ||= top.colorHide;
+    const h = top.within || top.colorHide;
     const text = t.replace(/\s+/g, ' ');
     if (h) {
       const last = out.hidden[out.hidden.length - 1];
@@ -204,9 +235,10 @@ export function analyzeHtml(html) {
     }
   };
   const close = (tag) => {
+    if (!opened.get(tag)) return;
     for (let i = stack.length - 1; i > 0; i--) {
       if (stack[i].tag !== tag) continue;
-      stack.length = i;
+      drop(i);
       if (BLOCK.has(tag) && !out.visible.endsWith('\n')) out.visible += '\n';
       if (tag === 'a' && link) { out.links.push(link); link = null; }
       if (tag === 'svg') ctx.inSvg = false;
@@ -245,13 +277,15 @@ export function analyzeHtml(html) {
 
     const attrs = parseAttrs(inner);
     for (const ac of AUTOCLOSE[tag] || []) {
-      if (stack[stack.length - 1].tag === ac) { stack.length--; break; }
+      if (stack[stack.length - 1].tag === ac) { drop(stack.length - 1); break; }
     }
     if (BLOCK.has(tag) && out.visible && !out.visible.endsWith('\n')) out.visible += '\n';
     if (tag === 'svg') ctx.inSvg = true;
     const st = evaluate(tag, attrs, stack[stack.length - 1], rules, ctx);
     st.tag = tag;
     if (st.hidden) st.hidden.el = st;
+    // what hides its text: its own styling, or that of the nearest element around it
+    st.within = st.hidden && !(st.unhide && st.hidden.reason.startsWith('visibility')) ? st.hidden : stack[stack.length - 1].within;
 
     for (const k of Object.keys(attrs)) {
       const v = attrs[k];
@@ -267,14 +301,14 @@ export function analyzeHtml(html) {
       const body = em ? rest.slice(0, em.index) : rest;
       i += em ? em.index + em[0].length : rest.length;
       if (tag === 'title') out.title = decodeEntities(body).trim();
-      else if (tag === 'textarea') { stack.push(st); pushText(body); stack.length--; }
+      else if (tag === 'textarea') { push(st); pushText(body); drop(stack.length - 1); }
       continue;
     }
     if (VOID.has(tag) || (inner.endsWith('/') && (ctx.inSvg || !/^(div|span|p|a|section|article|td|li|ul|ol|table|body|html|head|b|i|em|strong|font)$/.test(tag)))) {
       if (tag === 'svg') ctx.inSvg = false;
       continue;
     }
-    stack.push(st);
+    push(st);
   }
   for (const h of out.hidden) delete h.el;
   out.hidden = out.hidden.map((h) => ({ ...h, text: h.text.trim() })).filter((h) => h.text);

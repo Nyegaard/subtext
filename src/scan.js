@@ -1,6 +1,6 @@
 // subtext: the difference between what a person sees and what a machine reads.
 // Runs in Node and in browsers. Read-only.
-import { startsWith, latin1, isProbablyText, decodeText, decodeEntities, clip, list, plural, words, sevRank, SEVERITIES, finding as F } from './util.js';
+import { cutPairs, trimEndOf, startsWith, latin1, isProbablyText, decodeText, decodeEntities, clip, list, plural, words, sevRank, SEVERITIES, finding as F } from './util.js';
 import { scanUnicode } from './unicode.js';
 import { analyzeHtml } from './html.js';
 import { analyzeMarkdown, looksLikeEmail, parseEmail, alternativeMismatch, analyzeDocx } from './docs.js';
@@ -39,7 +39,7 @@ const bump = (sev) => SEVERITIES[Math.min(3, sevRank(sev) + 1)];
 function hiddenFindings(spans, prefix, context = 'static') {
   const out = [];
   const flagged = new Map(), groups = new Map();
-  const state = { words: 0, places: 0, reasons: new Map(), sample: '' };
+  const state = { words: 0, places: 0, reasons: new Map(), sample: '', most: 0 };
   for (const s of spans) {
     const t = technique(s);
     const ai = intent(s.text);
@@ -53,11 +53,12 @@ function hiddenFindings(spans, prefix, context = 'static') {
     }
     if (t === 'attribute') continue;
     if (t === 'state' && context === 'web') {
-      state.words += words(s.text);
+      const n = words(s.text);
+      state.words += n;
       state.places++;
       const key = s.reason.replace(/ \((?:inline style|stylesheet rule[^)]*)\)$/, '').replace(/^class "[^"]*".*/, 'utility class');
       state.reasons.set(key, (state.reasons.get(key) || 0) + 1);
-      if (words(s.text) > words(state.sample)) state.sample = s.text;
+      if (n > state.most) { state.sample = s.text; state.most = n; }
       continue;
     }
     const key = t + '|' + s.reason;
@@ -114,7 +115,7 @@ function linkFindings(links) {
   }
   return out;
 }
-const bareLinks = (text) => [...text.matchAll(/\bhttps?:\/\/[^\s<>"')\]]+/g)].map((m) => ({ text: '', href: m[0].replace(/[.,;:!?]+$/, '') }));
+const bareLinks = (text) => [...text.matchAll(/\bhttps?:\/\/[^\s<>"')\]]+/g)].map((m) => ({ text: '', href: trimEndOf(m[0], '.,;:!?') }));
 
 /**
  * @param {string} name   file name, path or URL (used for type detection and reporting)
@@ -194,12 +195,13 @@ export async function scan(name, input, opts = {}) {
         hidden.push(...md.hidden);
         findings.push(...hiddenFindings(md.hidden, 'markdown'));
         findings.push(...linkFindings(md.links));
-        if (/<[a-z][^>]*>/i.test(md.prose)) {
+        const tag = md.prose.search(/<[a-z]/i);
+        if (tag >= 0 && md.prose.lastIndexOf('>') > tag) {
           const h = analyzeHtml(md.prose);
           hidden.push(...h.hidden);
           findings.push(...hiddenFindings(h.hidden, 'markdown'), ...linkFindings(h.links));
         }
-        visible = visible.replace(/<!--[\s\S]*?-->/g, '');
+        visible = cutPairs(visible, '<!--', '-->');
       } else findings.push(...linkFindings(bareLinks(source)));
     } else {
       findings.push(F('info', 'scan.unsupported', 'Not a text, HTML, Markdown, e-mail, PDF or Word file', 'Nothing to inspect.'));

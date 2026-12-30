@@ -1,7 +1,7 @@
 // PDF: find text that is drawn so that nobody can see it — invisible render mode, white fill,
 // microscopic size — and recover what it says. A deliberately small interpreter: enough of the
 // object model to find fonts and content streams, enough of the text operators to follow state.
-import { latin1, utf8, utf16be, bytesOf } from './util.js';
+import { latin1, utf8, utf16be, bytesOf, pairs, endsInSpace } from './util.js';
 import { inflate } from './inflate.js';
 
 function literal(s, i) {
@@ -40,16 +40,17 @@ export function pdfTextString(raw) {
 function parseCMap(cmap) {
   const map = new Map();
   const u = (h) => { let o = ''; for (let k = 0; k + 3 < h.length; k += 4) o += String.fromCharCode(parseInt(h.substr(k, 4), 16)); return o; };
-  let width = 0;
-  for (const m of cmap.matchAll(/begincodespacerange([\s\S]*?)endcodespacerange/g)) {
-    for (const r of m[1].matchAll(/<([0-9a-fA-F]+)>/g)) width = Math.max(width, r[1].length / 2);
+  let width = 0, room = 1 << 18; // a font has at most 65536 codes. More is a file that wants to keep us busy
+  for (const m of pairs(cmap, 'begincodespacerange', 'endcodespacerange')) {
+    for (const r of m.inner.matchAll(/<([0-9a-fA-F]+)>/g)) width = Math.max(width, r[1].length / 2);
   }
-  for (const m of cmap.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
-    for (const r of m[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]*)>/g)) map.set(parseInt(r[1], 16), u(r[2]));
+  for (const m of pairs(cmap, 'beginbfchar', 'endbfchar')) {
+    for (const r of m.inner.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]*)>/g)) map.set(parseInt(r[1], 16), u(r[2]));
   }
-  for (const m of cmap.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-    for (const r of m[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]*)>|\[([^\]]*)\])/g)) {
-      const lo = parseInt(r[1], 16), hi = Math.min(parseInt(r[2], 16), lo + 65535);
+  for (const m of pairs(cmap, 'beginbfrange', 'endbfrange')) {
+    for (const r of m.inner.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]*)>|\[([^[\]]*)\])/g)) {
+      const lo = parseInt(r[1], 16), hi = Math.min(parseInt(r[2], 16), lo + 65535, lo + room - 1);
+      room -= Math.max(0, hi - lo + 1);
       if (r[3] !== undefined) {
         const base = u(r[3]);
         const head = base.slice(0, -1), last = base.charCodeAt(base.length - 1);
@@ -65,24 +66,24 @@ function parseCMap(cmap) {
 
 async function loadObjects(b, raw) {
   const objs = new Map(); // num -> { dict, s, e, flate }
-  const re = /(\d+)\s+(\d+)\s+obj\b/g;
+  const re = /(?<!\d)(\d+)\s+(\d+)\s+obj\b/g;
   let m;
+  // the next one from here on. Found once, not once per object
+  const next = (find) => { let at = -1; return (from) => { if (at !== Infinity && at < from) { const i = find(from); at = i < 0 ? Infinity : i; } return at; }; };
+  const nextEnd = next((from) => raw.indexOf('endobj', from)), nextStream = next((from) => { const s = /stream\r?\n/g; s.lastIndex = from; return s.exec(raw)?.index ?? -1; });
   while ((m = re.exec(raw))) {
     const start = m.index + m[0].length;
-    const sm = /stream\r?\n/g;
-    sm.lastIndex = start;
-    const endobj = raw.indexOf('endobj', start);
-    const st = sm.exec(raw);
+    const endobj = nextEnd(start), st = nextStream(start);
     let o;
-    if (st && (endobj < 0 || st.index < endobj)) {
-      const dict = raw.slice(start, st.index);
-      let e = raw.indexOf('endstream', st.index);
+    if (st < endobj) {
+      const dict = raw.slice(start, st);
+      let e = raw.indexOf('endstream', st);
       if (e < 0) e = raw.length;
-      o = { dict, s: st.index + st[0].length, e };
+      o = { dict, s: st + (raw[st + 6] === '\r' ? 8 : 7), e };
       re.lastIndex = e;
     } else {
-      o = { dict: raw.slice(start, endobj < 0 ? Math.min(raw.length, start + 65536) : endobj) };
-      re.lastIndex = endobj < 0 ? raw.length : endobj;
+      o = { dict: raw.slice(start, Math.min(raw.length, start + 65536, endobj)) };
+      re.lastIndex = Math.min(raw.length, endobj);
     }
     objs.set(Number(m[1]), o);
   }
@@ -90,7 +91,7 @@ async function loadObjects(b, raw) {
     if (!o || o.s === undefined) return null;
     if (o.data !== undefined) return o.data;
     let bytes = b.subarray(o.s, o.e);
-    const filter = (o.dict.match(/\/Filter\s*(\[[^\]]*\]|\/\w+)/) || [])[1] || '';
+    const filter = (o.dict.match(/\/Filter\s*(\[[^[\]]*\]|\/\w+)/) || [])[1] || '';
     const filters = [...filter.matchAll(/\/(\w+)/g)].map((x) => x[1]);
     try {
       for (const f of filters) {
@@ -108,9 +109,10 @@ async function loadObjects(b, raw) {
     const d = await data(o);
     if (!d) continue;
     const text = latin1(d);
-    const n = parseInt((o.dict.match(/\/N\s+(\d+)/) || [])[1], 10) || 0;
+    const said = parseInt((o.dict.match(/\/N\s+(\d+)/) || [])[1], 10) || 0;
     const first = parseInt((o.dict.match(/\/First\s+(\d+)/) || [])[1], 10) || 0;
     const nums = text.slice(0, first).trim().split(/\s+/).map(Number);
+    const n = Math.min(said, nums.length >> 1); // however many it says it has
     for (let k = 0; k < n; k++) {
       const num = nums[k * 2], off = nums[k * 2 + 1], next = k + 1 < n ? nums[k * 2 + 3] : text.length - first;
       if (Number.isFinite(num) && !objs.has(num)) objs.set(num, { dict: text.slice(first + off, first + next) });
@@ -153,12 +155,16 @@ export async function analyzePdf(b) {
     }
   };
   for (const [, o] of objs) {
-    for (const m of o.dict.matchAll(/\/Font\s*<<([\s\S]*?)>>/g)) addNames(m[1]);
+    for (const m of pairs(o.dict, /\/Font\s*<</g, '>>')) addNames(m.inner);
     for (const m of o.dict.matchAll(/\/Font\s+(\d+)\s+\d+\s+R/g)) { const fo = objs.get(Number(m[1])); if (fo) addNames(fo.dict); }
   }
+  const chosen = new Map();
   const decode = (bytesStr, fontName) => {
-    const cands = (fontNames.get(fontName) || []).map((n) => fonts.get(n));
-    const f = cands.find((x) => x.cmap) || cands[0];
+    if (!chosen.has(fontName)) {
+      const cands = (fontNames.get(fontName) || []).map((n) => fonts.get(n));
+      chosen.set(fontName, cands.find((x) => x.cmap) || cands[0]);
+    }
+    const f = chosen.get(fontName);
     if (f?.cmap) {
       const w = f.type0 ? Math.max(2, f.cmap.width) : f.cmap.width;
       let out = '';
@@ -183,8 +189,11 @@ export async function analyzePdf(b) {
     interpret(s, decode, result);
   }
 
+  let effort = 1 << 21; // for long strings only: ones that never end would each be read to the end of the file
   for (const m of raw.matchAll(/\/(Title|Subject|Keywords)\s*(?=\()/g)) {
-    const [v] = literal(raw, m.index + m[0].length);
+    if (effort <= 0) break;
+    const from = m.index + m[0].length, [v, to] = literal(raw.slice(from, from + 65536), 0);
+    effort -= Math.max(0, to - 256);
     const value = pdfTextString(v).trim();
     if (value.length >= 24) result.properties.push({ key: m[1], value });
   }
@@ -231,7 +240,7 @@ function interpret(s, decode, result) {
   };
   const segs = [];
   let vis = '', visibleChars = 0, invisibleChars = 0, image = false;
-  let stack = [];
+  let stack = [], arrays = []; // arrays: where in the stack each open [ is
   const nums = () => stack.filter((x) => typeof x === 'number');
 
   const show = (bytesStr) => {
@@ -260,8 +269,8 @@ function interpret(s, decode, result) {
   };
   const gap = (ch) => {
     const last = segs[segs.length - 1];
-    if (last?.open && !/[\s\u0001]$/.test(last.text)) last.text += ch;
-    if (vis && !/[\s\u0001]$/.test(vis)) vis += ch;
+    if (last?.open && !(endsInSpace(last.text) || last.text.endsWith(GAP))) last.text += ch;
+    if (vis && !(endsInSpace(vis) || vis.endsWith(GAP))) vis += ch;
   };
   const moveTo = (next) => {
     const dy = Math.abs(next[5] - tm[5]) + Math.abs(next[4] - tm[4]) * 0; // only vertical movement starts a new line
@@ -290,9 +299,9 @@ function interpret(s, decode, result) {
       i = j;
       continue;
     }
-    if (c === '[') { stack.push('['); i++; continue; }
+    if (c === '[') { arrays.push(stack.push('[') - 1); i++; continue; }
     if (c === ']') {
-      const k = stack.lastIndexOf('[');
+      const k = arrays.pop() ?? -1;
       const arr = k >= 0 ? stack.splice(k).slice(1) : [];
       stack.push({ arr });
       i++;
@@ -373,7 +382,7 @@ function interpret(s, decode, result) {
       case 'BI': { const e = s.slice(i).search(/\sEI(?=\s|$)/); i = e < 0 ? n : i + e + 3; break; }
       default: break;
     }
-    stack = [];
+    stack = []; arrays = [];
   }
 
   result.visible += settle(vis) + '\n';

@@ -48,6 +48,47 @@ export function list(a, n = 5) {
   const u = uniq(a);
   return u.slice(0, n).join(', ') + (u.length > n ? ` (+${u.length - n} more)` : '');
 }
+
+// ---- one pass over text that may have been made to be slow ----------------------------------
+// A file to be checked is a file nobody trusts. /<!--[\s\S]*?-->/g looks harmless, but on a page of
+// nothing but "<!--" it reads to the end of the file once for every one of them.
+
+/** Every stretch from `open` (a string or a /g regex) to the next `close`, each character read once. */
+export function* pairs(s, open, close) {
+  let i = 0;
+  for (;;) {
+    let at, len;
+    if (typeof open === 'string') { at = s.indexOf(open, i); len = open.length; }
+    else { open.lastIndex = i; const m = open.exec(s); at = m ? m.index : -1; len = m ? m[0].length : 0; }
+    if (at < 0) return;
+    const e = s.indexOf(close, at + len);
+    if (e < 0) return; // nothing closes this one, so nothing closes the ones after it
+    i = e + close.length;
+    yield { index: at, end: i, inner: s.slice(at + len, e), all: s.slice(at, i) };
+  }
+}
+export function cutPairs(s, open, close) {
+  let out = '', i = 0;
+  for (const p of pairs(s, open, close)) { out += s.slice(i, p.index); i = p.end; }
+  return out + s.slice(i);
+}
+/** Without the characters of `set` at its end. */
+export function trimEndOf(s, set) {
+  let e = s.length;
+  while (e > 0 && set.includes(s[e - 1])) e--;
+  return s.slice(0, e);
+}
+export const endsInSpace = (s) => s !== '' && /\s/.test(s[s.length - 1]);
+/** line number of any position */
+export function lineFinder(s) {
+  const nl = [];
+  for (let i = s.indexOf('\n'); i >= 0; i = s.indexOf('\n', i + 1)) nl.push(i);
+  return (at) => {
+    let lo = 0, hi = nl.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < at) lo = mid + 1; else hi = mid; }
+    return lo + 1;
+  };
+}
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export const hex = (cp) => 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
 export const words = (s) => (s.trim().match(/\S+/g) || []).length;

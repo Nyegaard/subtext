@@ -254,7 +254,8 @@ export function scanUnicode(text) {
     findings.push(F('low', 'unicode.styled-letters', 'Words written in mathematical or full-width letter forms',
       `${plural(styled.length, 'character')}${sample ? `, e.g. "${clip(sample, 40)}" = "${clip(sample.normalize('NFKC'), 40)}"` : ''}. Readable to people, but not the same characters as plain letters, so searches and filters miss them.`));
   }
-  const stego = (text.match(/[^\s][ \t]*(?: \t|\t )[ \t]{2,}$/gm) || []).length;
+  let stego = 0; // a change between space and tab, with at least two more of them after it
+  for (const m of text.matchAll(/[^\s]([ \t]{4,})$/gm)) { const at = m[1].search(/ \t|\t /); if (at >= 0 && at <= m[1].length - 4) stego++; }
   if (stego >= 3) {
     findings.push(F('low', 'text.trailing-whitespace', 'Patterned whitespace at line ends', `${plural(stego, 'line')} end in a mix of spaces and tabs — invisible, and a known way to hide data in text files.`));
   }
